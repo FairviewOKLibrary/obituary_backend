@@ -25,6 +25,28 @@ npm run dev
 
 The home page browser accesses this service through Next.js at `/api/obituaries`; `FRONTEND_ORIGIN` only needs to be set for direct, cross-origin use of the API.
 
+## Search result ordering
+
+The two funeral-home XML feeds are merged, deduplicated and sorted by death date
+(newest first) **before pagination**. The library archive follows all matching
+funeral-home notices and retains its existing `id DESC` order. The same sorting
+applies to the funeral-home-only filter; archive-only searches are unchanged.
+
+Death dates are parsed as calendar dates (ISO, US numeric and English month-name
+formats). Year-only and month/year values sort using the first day of the known
+period, without changing displayed dates. Missing or unrecognized dates appear
+after dated funeral-home notices, but before archive records. Equal dates use a
+stable record ID tie-breaker. The original source values and database are unchanged.
+
+The ordering tests have no external dependencies:
+
+```bash
+node --test test/noticeOrder.test.js
+```
+
+Redeploy/restart the backend to clear its in-memory search cache. The existing
+API contract and frontend pagination parameters are unchanged.
+
 ## Checks
 
 ```bash

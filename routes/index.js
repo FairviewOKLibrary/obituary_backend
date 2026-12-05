@@ -5,6 +5,7 @@ const { getNotices } = require('../libs/feedService');
 const models = require('../models');
 const { Op } = require('sequelize');
 const { norm, parseSearch, matchesNotice, makeArchiveWhere, samePerson, normalizeArchiveRecord } = require('../libs/search');
+const { planSearchPage } = require('../libs/noticeOrder');
 const router = express.Router();
 
 router.get('/', (_req, res) => res.json({ status: 'ok', service: 'Fairview City Library Obituary API' }));
@@ -21,6 +22,7 @@ router.get('/obituary/search', cacheMiddleware({ ttl: 90 }), async (req, res, ne
       notices = feed.records.filter(item => matchesNotice(item, filters)).map(item => ({ ...item }));
     }
 
+    let pagePlan;
     let archiveCount = 0;
     let archiveRecords = [];
     if (source !== 'notices') {
@@ -59,8 +61,9 @@ router.get('/obituary/search', cacheMiddleware({ ttl: 90 }), async (req, res, ne
       try {
         const where = makeArchiveWhere(filters, excludedIds);
         archiveCount = await models.obits.count({ where });
-        const archiveStart = Math.max(0, offset - notices.length);
-        const archiveSlots = Math.max(0, limit - Math.max(0, Math.min(limit, notices.length - offset)));
+        // Sort after duplicate enrichment, before applying the global page offset.
+        pagePlan = planSearchPage(notices, offset, limit);
+        const { archiveStart, archiveSlots } = pagePlan;
         if (archiveSlots > 0 && archiveStart < archiveCount) {
           const rows = await models.obits.findAll({
             where,
@@ -78,7 +81,7 @@ router.get('/obituary/search', cacheMiddleware({ ttl: 90 }), async (req, res, ne
       }
     }
 
-    const feedPage = notices.slice(offset, offset + limit);
+    const { feedPage } = pagePlan || planSearchPage(notices, offset, limit);
     const results = [...feedPage, ...archiveRecords].slice(0, limit);
     res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     res.json({
