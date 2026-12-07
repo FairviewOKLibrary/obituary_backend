@@ -84,3 +84,63 @@ node --test test/plainText.test.js
 ```
 
 After `npm ci`, run the entire project suite with `npm test`.
+
+## Coolify: secure MySQL connections (TLS)
+
+This backend supports the same TLS settings as RaceScorer, but its database
+hostname variable is **`DATABASE_ADDRESS`**, not `DB_HOST`.
+
+1. Back up the existing MySQL database. Stop the Obits MySQL resource in
+   Coolify, enable SSL under General, select **Verify Full**, save and start it.
+2. In the **Obits backend** application (not the frontend or database), add a
+   read-only Host File Mount in Persistent Storage:
+   - Host source: `/data/coolify/ssl/coolify-ca.crt`
+   - Container destination: `/etc/ssl/certs/coolify-ca.crt`
+3. Set these runtime-only environment variables in the backend. Replace the
+   placeholder with the DNS hostname in the Obits database's internal URL and
+   TLS certificate. Do not copy a hostname from a different database.
+
+   ```env
+   DATABASE_ADDRESS=YOUR_OBITS_MYSQL_INTERNAL_HOSTNAME
+   DB_SSL=true
+   DB_SSL_CA=/etc/ssl/certs/coolify-ca.crt
+   DB_ALLOW_PUBLIC_KEY_RETRIEVAL=false
+   ```
+
+   Keep the existing `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`,
+   and `DATABASE_PORT` (normally 3306 on the internal Docker network). Make sure
+   the backend and database share a network. Keep DB credentials runtime-only.
+4. Redeploy the backend. In its running container terminal, check:
+
+   ```bash
+   ls -l /etc/ssl/certs/coolify-ca.crt
+   npm run db:check
+   ```
+
+   The check authenticates and prints the TLS cipher negotiated by MySQL. It
+   does not modify data. A hostname mismatch means `DATABASE_ADDRESS` does not
+   match the certificate; do not disable verification to bypass it. `/health`
+   is a process health check, not a database connectivity check.
+5. During a maintenance window, restart MySQL, wait until it is healthy, then
+   start/restart the backend and run `npm run db:check` before manually logging
+   in as the application database user. Check an archive-only search, too.
+
+When enabled, TLS validates both the CA and the database hostname. Missing or
+invalid certificates fail closed; there is no automatic insecure fallback.
+The certificate is read when the Express server starts, not during installation
+or Docker image creation. No database schema changes or migrations are needed.
+
+### Temporary compatibility mode (not recommended)
+
+The old unconditional `allowPublicKeyRetrieval: true` has been removed. If TLS
+is not available and you explicitly accept the risk of server impersonation
+and password interception on an isolated trusted network, set:
+
+```env
+DB_SSL=false
+DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true
+```
+
+The default for both flags is false; configure verified TLS for production.
+See [Coolify database SSL](https://coolify.io/docs/databases/ssl) for certificate
+mounting details. The existing public obituary API is not password-gated.
