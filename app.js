@@ -4,14 +4,13 @@ const logger = require('morgan');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const router = require('./routes');
+const { frontendOrigins } = require('./config/cors-origins');
 const app = express();
 
 app.disable('x-powered-by');
 if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
-if (process.env.FRONTEND_ORIGIN) {
-  const origins = process.env.FRONTEND_ORIGIN.split(',').map(value => value.trim());
-  app.use(cors({ origin: origins }));
-}
+// Set CORS before rate limiting and cached routes, including error responses.
+app.use(cors({ origin: frontendOrigins(), methods: ['GET', 'HEAD', 'OPTIONS'] }));
 app.use(logger(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 app.use((_req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
@@ -24,6 +23,7 @@ app.use('/obituary', rateLimit({
   limit: 180,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
+  message: { message: 'Too many requests. Please try again shortly.' },
 }));
 app.use(router);
 app.use((_req, res) => res.status(404).json({ message: 'Endpoint not found.' }));

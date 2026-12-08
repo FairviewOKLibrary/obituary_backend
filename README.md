@@ -23,7 +23,7 @@ npm run dev
 
 `total` counts matching records, and `results` is a paginated list with consistent `birth`, `death`, `maiden_name`, `source` and `id` fields. On a missing feed, the API continues with archive records and supplies a `warnings` array. If MySQL is unavailable, it returns `503` when there are no matching notices.
 
-The home page browser accesses this service through Next.js at `/api/obituaries`; `FRONTEND_ORIGIN` only needs to be set for direct, cross-origin use of the API.
+The browser accesses this service directly for search and individual records. The Next.js proxy is removed. Configure `FRONTEND_ORIGIN=https://obits.fairviewoklibrary.org` in production (or `http://localhost:3000` for local development). The default production allowlist is the library website origin; development also allows localhost. An explicit comma-separated `FRONTEND_ORIGIN` overrides the defaults. CORS is not authentication; the obituary API remains public.
 
 ## Search result ordering
 
@@ -144,3 +144,14 @@ DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true
 The default for both flags is false; configure verified TLS for production.
 See [Coolify database SSL](https://coolify.io/docs/databases/ssl) for certificate
 mounting details. The existing public obituary API is not password-gated.
+
+
+## Direct browser deployment check
+
+Keep the existing MySQL TLS configuration unchanged. Set the backend runtime variable `FRONTEND_ORIGIN=https://obits.fairviewoklibrary.org`, then redeploy. The frontend build variable `NEXT_PUBLIC_OBITUARY_API_URL=https://api-obits.fairviewoklibrary.org` must point to the public HTTPS origin. Verify the API's CORS response header:
+
+```bash
+curl -i -H 'Origin: https://obits.fairviewoklibrary.org' 'https://api-obits.fairviewoklibrary.org/obituary/search?limit=1&source=archive'
+```
+
+Expect `Access-Control-Allow-Origin: https://obits.fairviewoklibrary.org` and a successful JSON response. Keep reverse-proxy rate limiting configured appropriately: set `TRUST_PROXY=true` only if there is exactly one trusted reverse proxy hop and direct backend access is blocked, so the rate limiter can distinguish visitor IPs. If the deployment has a different proxy topology, configure trust proxy accordingly. Database TLS and feed processing are unchanged.
