@@ -1,157 +1,49 @@
-# Fairview City Library · Obituary API
+# Fairview City Library — Persistent Obituary API
 
-Express API for the Library's existing MySQL `obits` table, plus optional funeral-home XML feeds. Records in the table are **not** changed or migrated.
+The obituary website now reads **MySQL records**, not transient XML feed responses. The original `obits` table is retained unchanged. The new `obituary_records` table stores complete long-form text, funeral-home details, source URLs, staff edits and timestamps. On first start, the backend creates the new table and copies existing `obits` records **with their numeric IDs** so `archive-123` bookmarks keep working. A completed migration flag prevents deleted records from reappearing on restart.
 
-## Start
+## Deployment sequence
 
-Use Node.js **20+** and MySQL with the existing `obits` table.
+1. **Back up your obituary MySQL database.** Keep its Coolify storage/database resource.
+2. Deploy this Obits backend first. Preserve the existing `DATABASE_*`, `DB_SSL`, `DB_SSL_CA`, and funeral-home feed environment variables. The MySQL user needs `CREATE` permission the first time the new tables are initialized.
+3. Add a unique secret (generate with `openssl rand -hex 32`) to the **Obits backend** as `OBITUARY_ADMIN_KEY`. Never use a public `NEXT_PUBLIC_` secret.
+4. Keep both `PIERCE_FUNERAL_HOME` and `FAIRVIEW_FUNERAL_HOME` set to your existing XML endpoints. Set `OBITUARY_AUTO_SYNC_MINUTES=60` (or `0` to disable periodic syncing).
+5. Verify `/health` and `/obituary/search?limit=1` on your existing Obits API origin. The latter should show persisted records even when the feeds are unavailable.
+6. In the **main library backend**, set `OBITUARY_API_URL` to this Obits backend's *internal* address, or its existing public HTTPS API URL. Set `OBITUARY_ADMIN_KEY` to the **same** strong secret. Do **not** use the main library's `LIBRARY_API_KEY` as the Obits management secret.
+7. Deploy the main library backend and frontend. In **Admin → Obituaries**, choose **Import Excel** and select the uploaded `Published Obituaries Export - Fairview Funeral Home and Pierce Funeral Home (OK).xlsx` workbook. It contains **1,986 rows** (1,109 from Fairview Funeral Home and 877 from Pierce Funeral Home).
+8. Click **Update from funeral homes** to save the feeds' current records into MySQL. Future periodic refreshes save newly visible records without deleting those no longer shown in the latest-50 feeds.
+9. Deploy the supplied Obits frontend (small updated source-label text; existing public routes remain unchanged).
 
-```bash
-cp .env.example .env
-# Set database credentials and optional feed URLs in .env
-npm ci
-npm run dev
-```
+**The workbook is not silently imported during deployment:** an administrator must use the Import Excel button. The feed API cannot retrieve historical records it does not expose; use the workbook to backfill those older obituaries. The one-time legacy MySQL migration occurs automatically at startup.
 
-- Health check: `http://localhost:3001/health`
-- Search: `http://localhost:3001/obituary/search?q=smith`
-- Individual record: `http://localhost:3001/obituary/archive-123` (also supports `notice-…` IDs while the notice remains in the feed)
-- Browse: `http://localhost:3001/obituary/search?limit=12&offset=0`
-- Filters: `q`, `name`, `first_name`, `last_name`, `born`, `death`, `description`, `location`
-- Source: `source=all|archive|notices` (default `all`)
-- Pagination: `limit` (max 48), `offset` (zero-based). Old `page` is accepted as an offset.
+## What the system does
 
-`total` counts matching records, and `results` is a paginated list with consistent `birth`, `death`, `maiden_name`, `source` and `id` fields. On a missing feed, the API continues with archive records and supplies a `warnings` array. If MySQL is unavailable, it returns `503` when there are no matching notices.
+- Public `/obituary/search?source=all|archive|notices&limit=12&offset=0&q=...` searches saved MySQL records only. `notices` filters saved funeral-home records; `archive` filters legacy and manually entered records.
+- Public `/obituary/archive-123` returns stable numeric IDs; saved notices also resolve via their older `notice-<hash>` identifier after a successful feed sync.
+- Staff add, edit, hide and restore records from the **main library CMS**, with custom permission `obituaries.manage` (granted to Super Admin and Admin by default).
+- **Update from funeral homes** imports the records currently exposed by the existing XML endpoints. Imports are idempotent by URL/record key/name and dates. They never delete old records or overwrite staff-edited text.
+- **Excel import/export** supports the uploaded workbook's column names: `funeral_home`, `funeral_home_city`, `funeral_home_state`, `first_name`, `middle_name`, `last_name`, `birth_date`, `death_date`, `published_date`, `obituary_text`, `obituary_url`. Exports also contain `person`, `maiden_name`, `location`, `thumbnail`, `submitter`, `source_type`, `active`, `record_key` for round-tripping.
+- Imported HTML is converted to safe plain text, keeping paragraphs. The new text column is `LONGTEXT`, not the old 1024-character `VARCHAR`.
+- Excel calendar dates and Excel numeric dates are accepted. Workbook import is limited to 16 MB compressed/75 MB expanded; the supplied 1.8 MB workbook is supported.
+- “Delete” hides a record from public search, preserving a recoverable record. Staff may restore it by editing and checking **Visible in public search**. A later feed sync will not republish a hidden record.
+- The first legacy migration and all imported data are held in MySQL. Backup the **new** tables (`obituary_records`, `obituary_store_state`) along with `obits` going forward.
 
-The browser accesses this service directly for search and individual records. The Next.js proxy is removed. Configure `FRONTEND_ORIGIN=https://obits.fairviewoklibrary.org` in production (or `http://localhost:3000` for local development). The default production allowlist is the library website origin; development also allows localhost. An explicit comma-separated `FRONTEND_ORIGIN` overrides the defaults. CORS is not authentication; the obituary API remains public.
+## API security and automation
 
-## Search result ordering
+`/admin/obituaries/*` routes require `x-obituary-admin-key` matching `OBITUARY_ADMIN_KEY` (32+ characters). Do not make these calls directly from browser JavaScript; the main library backend enforces logged-in staff permissions then forwards them over a server-to-server connection. If your Obits API is publicly reachable, protect access to the management URL at the reverse proxy as an additional defense where possible.
 
-The two funeral-home XML feeds are merged, deduplicated and sorted by death date
-(newest first) **before pagination**. The library archive follows all matching
-funeral-home notices and retains its existing `id DESC` order. The same sorting
-applies to the funeral-home-only filter; archive-only searches are unchanged.
+The optional automatic synchronizer runs at startup and at `OBITUARY_AUTO_SYNC_MINUTES` intervals while feed URLs are configured. If a feed fails, previously saved obituaries remain available. Restarting the service does not clear the database.
 
-Death dates are parsed as calendar dates (ISO, US numeric and English month-name
-formats). Year-only and month/year values sort using the first day of the known
-period, without changing displayed dates. Missing or unrecognized dates appear
-after dated funeral-home notices, but before archive records. Equal dates use a
-stable record ID tie-breaker. The original source values and database are unchanged.
+## Tests and limitations
 
-The ordering tests have no external dependencies:
+Run `npm ci && npm test`. The self-contained XLSX and import-domain checks run without installing npm dependencies:
 
 ```bash
-node --test test/noticeOrder.test.js
+node --test test/xlsx.test.js test/record-import.test.js
 ```
 
-Redeploy/restart the backend to clear its in-memory search cache. The existing
-API contract and frontend pagination parameters are unchanged.
+A full MySQL migration, Excel import against your live data, and real XML-feed sync must be verified after deployment. **Back up the database first.**
 
-## Checks
+### Existing MySQL TLS configuration
 
-```bash
-npm test
-```
-
-The service caches feed downloads for 10 minutes and search responses for 90 seconds. No personal info is logged from search terms. Do not store secrets in the ZIP or commit `.env` to source control.
-
-## Obituary body cleanup (HTML entities and formatting)
-
-The `text` field is converted to **plain text before every API response**. This also
-applies to existing MySQL archive rows and live funeral-home notices. The cleanup:
-
-- Decodes nested HTML entities like `&amp;lt;p&amp;gt;`, `&amp;mdash;` and `&amp;rsquo;`.
-- Removes HTML tags, rich-text editor attributes (`style`, `data-pasted`, etc.),
-  CSS, scripts, comments and embedded SVG.
-- Preserves obituary paragraphs as `\n\n` and line breaks as `\n` in JSON.
-- Leaves the original MySQL `text` column **unchanged**. No migration required.
-
-Restart the backend after updating it to clear any cached search responses.
-Use the API's `text` property as ordinary text on the frontend; **do not** render
-it as HTML or use `dangerouslySetInnerHTML`. For example, React/Next.js can use:
-
-```jsx
-<p style={{ whiteSpace: 'pre-wrap' }}>{obituary.text}</p>
-```
-
-The database must store the complete original obituary. The cleaner cannot
-recover any text already cut off by a database column size limit or by ingestion.
-
-Run the self-contained cleanup tests (no npm dependencies required) with:
-
-```bash
-node --test test/plainText.test.js
-```
-
-After `npm ci`, run the entire project suite with `npm test`.
-
-## Coolify: secure MySQL connections (TLS)
-
-This backend supports the same TLS settings as RaceScorer, but its database
-hostname variable is **`DATABASE_ADDRESS`**, not `DB_HOST`.
-
-1. Back up the existing MySQL database. Stop the Obits MySQL resource in
-   Coolify, enable SSL under General, select **Verify Full**, save and start it.
-2. In the **Obits backend** application (not the frontend or database), add a
-   read-only Host File Mount in Persistent Storage:
-   - Host source: `/data/coolify/ssl/coolify-ca.crt`
-   - Container destination: `/etc/ssl/certs/coolify-ca.crt`
-3. Set these runtime-only environment variables in the backend. Replace the
-   placeholder with the DNS hostname in the Obits database's internal URL and
-   TLS certificate. Do not copy a hostname from a different database.
-
-   ```env
-   DATABASE_ADDRESS=YOUR_OBITS_MYSQL_INTERNAL_HOSTNAME
-   DB_SSL=true
-   DB_SSL_CA=/etc/ssl/certs/coolify-ca.crt
-   DB_ALLOW_PUBLIC_KEY_RETRIEVAL=false
-   ```
-
-   Keep the existing `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`,
-   and `DATABASE_PORT` (normally 3306 on the internal Docker network). Make sure
-   the backend and database share a network. Keep DB credentials runtime-only.
-4. Redeploy the backend. In its running container terminal, check:
-
-   ```bash
-   ls -l /etc/ssl/certs/coolify-ca.crt
-   npm run db:check
-   ```
-
-   The check authenticates and prints the TLS cipher negotiated by MySQL. It
-   does not modify data. A hostname mismatch means `DATABASE_ADDRESS` does not
-   match the certificate; do not disable verification to bypass it. `/health`
-   is a process health check, not a database connectivity check.
-5. During a maintenance window, restart MySQL, wait until it is healthy, then
-   start/restart the backend and run `npm run db:check` before manually logging
-   in as the application database user. Check an archive-only search, too.
-
-When enabled, TLS validates both the CA and the database hostname. Missing or
-invalid certificates fail closed; there is no automatic insecure fallback.
-The certificate is read when the Express server starts, not during installation
-or Docker image creation. No database schema changes or migrations are needed.
-
-### Temporary compatibility mode (not recommended)
-
-The old unconditional `allowPublicKeyRetrieval: true` has been removed. If TLS
-is not available and you explicitly accept the risk of server impersonation
-and password interception on an isolated trusted network, set:
-
-```env
-DB_SSL=false
-DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true
-```
-
-The default for both flags is false; configure verified TLS for production.
-See [Coolify database SSL](https://coolify.io/docs/databases/ssl) for certificate
-mounting details. The existing public obituary API is not password-gated.
-
-
-## Direct browser deployment check
-
-Keep the existing MySQL TLS configuration unchanged. Set the backend runtime variable `FRONTEND_ORIGIN=https://obits.fairviewoklibrary.org`, then redeploy. The frontend build variable `NEXT_PUBLIC_OBITUARY_API_URL=https://api-obits.fairviewoklibrary.org` must point to the public HTTPS origin. Verify the API's CORS response header:
-
-```bash
-curl -i -H 'Origin: https://obits.fairviewoklibrary.org' 'https://api-obits.fairviewoklibrary.org/obituary/search?limit=1&source=archive'
-```
-
-Expect `Access-Control-Allow-Origin: https://obits.fairviewoklibrary.org` and a successful JSON response. Keep reverse-proxy rate limiting configured appropriately: set `TRUST_PROXY=true` only if there is exactly one trusted reverse proxy hop and direct backend access is blocked, so the rate limiter can distinguish visitor IPs. If the deployment has a different proxy topology, configure trust proxy accordingly. Database TLS and feed processing are unchanged.
+The backend continues to use `DATABASE_ADDRESS`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `DATABASE_PORT`, `DB_SSL`, and `DB_SSL_CA`. In Coolify, use a mounted CA path such as `/etc/ssl/certs/coolify-ca.crt` with `DB_SSL=true`; see `.env.example`. Do not disable certificate verification to fix a DNS or CA error.

@@ -24,7 +24,7 @@ var server = http.createServer(app);
  * Listen on provided port, on all network interfaces.
  */
 
-server.listen(port);
+require('../libs/store').ensureReady().then(()=>{ server.listen(port); require('../libs/store').startAutoSync(); }).catch(e=>{console.error('Obituary database startup failed:',e);process.exit(1);});
 server.on('error', onError);
 server.on('listening', onListening);
 

@@ -8,8 +8,8 @@ const TTL_MS = 10 * 60 * 1000;
 let current = { records: [], refreshedAt: 0, warning: null };
 let inflight = null;
 
-async function getNotices() {
-  if (Date.now() - current.refreshedAt < TTL_MS) return current;
+async function getNotices(force = false) {
+  if (!force && Date.now() - current.refreshedAt < TTL_MS) return current;
   if (inflight) return inflight;
   const sources = [process.env.PIERCE_FUNERAL_HOME, process.env.FAIRVIEW_FUNERAL_HOME].filter(Boolean);
   if (!sources.length) {
@@ -18,7 +18,7 @@ async function getNotices() {
   }
   inflight = (async () => {
     const settled = await Promise.allSettled(sources.map(url => fetchXmlToJson(url)));
-    const results = settled.flatMap((result) => result.status === 'fulfilled' ? extractObits(result.value) : []);
+    const results = settled.flatMap((result, index) => result.status === 'fulfilled' ? extractObits(result.value).map(r => ({...r, _funeralHome: index === 0 && process.env.PIERCE_FUNERAL_HOME ? 'Pierce Funeral Home' : 'Fairview Funeral Home'})) : []);
     const failures = settled.filter(result => result.status === 'rejected');
     if (failures.length) console.warn('One or more obituary feeds could not be refreshed:', failures.map(x => x.reason?.message).join('; '));
     current = {

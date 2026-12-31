@@ -14,4 +14,5 @@ const sequelize = new Sequelize(config.database, config.username, config.passwor
 });
 const { initModels } = require('./init-models');
 const models = initModels(sequelize);
-module.exports = { ...models, sequelize, Sequelize };
+const ObituaryRecord=require('./obituaryRecord')(sequelize);
+module.exports = { ...models, ObituaryRecord, sequelize, Sequelize };

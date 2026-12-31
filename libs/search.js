@@ -102,6 +102,7 @@ function dedupeNotices(records) {
   for (const raw of records) {
     const item = normalizeFeedRecord(raw);
     if (!item) continue;
+    if (raw._funeralHome) item._funeralHome = clean(raw._funeralHome, 200);
     // Only regard identical names as the same person when dates also agree,
     // unless the provider supplies an identifier or canonical URL.
     const key = item.pid ? `pid:${item.pid}:${norm(item.person)}` : item.link ? `link:${item.link}` : `record:${recordKey(item)}`;

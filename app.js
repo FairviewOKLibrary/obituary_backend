@@ -26,6 +26,7 @@ app.use('/obituary', rateLimit({
   message: { message: 'Too many requests. Please try again shortly.' },
 }));
 app.use(router);
+app.use((err,_req,res,_next)=>{ console.error('Obituary API error:',err.message); res.status(err.status||err.statusCode||500).json({message:err.status===413?'File too large.':'Obituary request could not be completed.'}); });
 app.use((_req, res) => res.status(404).json({ message: 'Endpoint not found.' }));
 app.use((error, _req, res, _next) => {
   const status = error.status && error.status >= 400 && error.status < 500 ? error.status : 500;
