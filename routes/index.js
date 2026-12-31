@@ -1,5 +1,6 @@
 'use strict';
 const express=require('express');
+const bodyParser=require('body-parser');
 const crypto=require('node:crypto');
 const {Op}=require('sequelize');
 const models=require('../models');
@@ -37,7 +38,7 @@ router.post('/admin/obituaries/save',express.json({limit:'2mb'}),guarded(async(r
 }));
 router.post('/admin/obituaries/delete',express.json({limit:'50kb'}),guarded(async(req,res)=>{const id=Number(req.body?.id);if(!Number.isSafeInteger(id)||id<1)return fail(res,400,'Invalid record ID.');const [updated]=await Record.update({active:false,manually_edited:true},{where:{id}});if(!updated)return fail(res,404,'Record not found.');res.json({ok:true});}));
 router.post('/admin/obituaries/sync',guarded(async(_req,res)=>res.json(await syncFeeds())));
-router.post('/admin/obituaries/import',express.raw({type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',limit:'16mb'}),guarded(async(req,res)=>{
+router.post('/admin/obituaries/import',bodyParser.raw({type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',limit:'16mb'}),guarded(async(req,res)=>{
  if(!Buffer.isBuffer(req.body))return fail(res,415,'Upload an .xlsx file.');let rows;try{rows=readXlsx(req.body);}catch(e){return fail(res,400,e.message);}if(!rows.length)return fail(res,400,'No rows found.');
  const headers=Object.keys(rows[0]);if(!headers.includes('first_name')&&!headers.includes('person'))return fail(res,400,'Excel must include first_name or person.');
  if(!headers.includes('death_date')&&!headers.includes('death'))return fail(res,400,'Excel must include death_date or death.');
